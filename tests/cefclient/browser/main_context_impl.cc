@@ -97,14 +97,6 @@ MainContextImpl::MainContextImpl(CefRefPtr<CefCommandLine> command_line,
   const bool use_chrome_native_parent =
       command_line->HasSwitch(switches::kUseNative);
 
-#if defined(OS_MAC)
-  if (use_chrome_native_parent && !use_alloy_style_) {
-    // MacOS does not support Chrome style with native parent. See issue #3294.
-    LOG(WARNING) << "Native parent on MacOS requires Alloy style";
-    use_alloy_style_ = true;
-  }
-#endif
-
   if (!use_views_ && !use_chrome_native_parent && !use_windowless_rendering_) {
     LOG(WARNING) << "Chrome runtime defaults to the Views framework.";
     use_views_ = true;

@@ -164,6 +164,12 @@ views::View* GetHostView(const views::Widget* widget);
 
 #if BUILDFLAG(IS_MAC)
 float GetNSWindowTitleBarHeight(views::Widget* widget);
+
+// The client-provided parent NSView that CefWindowImpl::Create() was given as
+// |parent_widget|, and the reverse. A Widget is hosted in that view when it is
+// its InitParams::parent (see NativeWidgetMac::InitNativeWidget).
+gfx::NativeView GetParentViewFromHandle(gfx::AcceleratedWidget parent_widget);
+gfx::AcceleratedWidget GetHandleForParentView(CefWindowHandle parent_view);
 #endif
 
 // Returns the mixer color for |id|. If |view| has been added to a Widget it

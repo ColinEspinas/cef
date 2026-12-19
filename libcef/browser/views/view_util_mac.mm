@@ -100,4 +100,13 @@ void UpdateTitlebarTheme(views::Widget* widget) {
   }
 }
 
+gfx::NativeView GetParentViewFromHandle(gfx::AcceleratedWidget parent_widget) {
+  return gfx::NativeView(
+      (__bridge NSView*)reinterpret_cast<void*>(parent_widget));
+}
+
+gfx::AcceleratedWidget GetHandleForParentView(CefWindowHandle parent_view) {
+  return reinterpret_cast<gfx::AcceleratedWidget>(parent_view);
+}
+
 }  // namespace view_util

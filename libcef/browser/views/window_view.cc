@@ -559,6 +559,14 @@ void CefWindowView::CreateWidget(gfx::AcceleratedWidget parent_widget) {
 
     if (has_native_parent) {
       DCHECK(!params.bounds.IsEmpty());
+#if BUILDFLAG(IS_MAC)
+      // The Widget's content will be hosted in the parent NSView.
+      params.parent = view_util::GetParentViewFromHandle(parent_widget);
+      // The same NativeWidget as without a parent, which ChromeBrowserWidget
+      // expects.
+      params.native_widget =
+          view_util::CreateNativeWidget(widget, cef_window, cef_delegate());
+#endif
     } else {
       is_frameless_ = cef_delegate()->IsFrameless(cef_window);
 

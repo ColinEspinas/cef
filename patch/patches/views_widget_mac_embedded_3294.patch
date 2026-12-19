@@ -1,0 +1,605 @@
+diff --git components/remote_cocoa/app_shim/bridged_content_view.mm components/remote_cocoa/app_shim/bridged_content_view.mm
+index 848f75c..d9f4ede 100644
+--- components/remote_cocoa/app_shim/bridged_content_view.mm
++++ components/remote_cocoa/app_shim/bridged_content_view.mm
+@@ -12,6 +12,7 @@
+ #include "base/check_op.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/notimplemented.h"
++#include "base/logging.h"
+ #include "base/strings/sys_string_conversions.h"
+ #include "base/time/time.h"
+ #include "base/trace_event/trace_event.h"
+@@ -369,7 +370,15 @@ ui::TextEditCommand GetTextEditCommandForMenuAction(SEL action) {
+   // This is important when the window has a native titlebar, in which case the
+   // superview is taller than the contentView.
+   NSPoint pointInView = [self convertPoint:point fromView:self.superview];
+-  gfx::Point flippedPoint(point.x, NSHeight(self.frame) - pointInView.y);
++  if (_bridge && _bridge->is_embedded() &&
++      !NSPointInRect(pointInView, self.bounds)) {
++    // In a window of someone else's, the views beside this one have the
++    // points outside it.
++    return nil;
++  }
++  gfx::Point flippedPoint(_bridge && _bridge->is_embedded() ? pointInView.x
++                                                            : point.x,
++                          NSHeight(self.frame) - pointInView.y);
+   remote_cocoa::mojom::HitTestResult hitTestResult;
+   _bridge->host()->GetHitTestResult(flippedPoint, &hitTestResult);
+ 
+@@ -847,6 +856,14 @@ ui::TextEditCommand GetTextEditCommandForMenuAction(SEL action) {
+   // When this view is added to a window, AppKit calls setFrameSize before it is
+   // added to the window, so the behavior in setFrameSize is not triggered.
+   NSWindow* window = [self window];
++  if (_bridge && _bridge->is_embedded()) {
++    // The window is someone else's: tell the bridge which one it is now.
++    _bridge->OnEmbeddedHostWindowChanged();
++    if (window) {
++      [self updateCursorTrackingArea];
++    }
++    return;
++  }
+   if (window) {
+     [self setFrameSize:NSZeroSize];
+     [self updateCursorTrackingArea];
+diff --git components/remote_cocoa/app_shim/native_widget_ns_window_bridge.h components/remote_cocoa/app_shim/native_widget_ns_window_bridge.h
+index aedd7dc..18604c4 100644
+--- components/remote_cocoa/app_shim/native_widget_ns_window_bridge.h
++++ components/remote_cocoa/app_shim/native_widget_ns_window_bridge.h
+@@ -37,6 +37,7 @@
+ #include "ui/gfx/geometry/size.h"
+ 
+ @class BridgedContentView;
++@class EmbeddedWidgetHostWindowObserver;
+ @class ModalShowAnimationWithLayer;
+ @class NativeWidgetMacNSWindow;
+ @class ViewsNSWindowDelegate;
+@@ -200,6 +201,23 @@ class REMOTE_COCOA_APP_SHIM_EXPORT NativeWidgetNSWindowBridge
+   void OnShowAnimationComplete();
+ 
+   BridgedContentView* ns_view() { return bridged_view_; }
++
++  // Hosts the content view in |parent_view|, a view of a window this bridge
++  // does not own, as a child widget is hosted in a native window on other
++  // platforms. The NSWindow of this bridge is then only a handle and is never
++  // shown; bounds are those of the content view in |parent_view|. To be
++  // called before InitWindow(). In-process only.
++  void SetEmbeddingParentView(NSView* parent_view);
++  bool is_embedded() const { return embedding_parent_view_ != nil; }
++  // The window the content is shown in: this bridge's own, or the one that
++  // holds its view when embedded. Child windows and sheets attach to it.
++  NSWindow* hosting_window();
++  // Called when the window that hosts an embedded content view becomes or
++  // stops being key, or its first responder changes.
++  void OnEmbeddedActivationMayHaveChanged();
++  // Called when an embedded content view is put in a window, another one or
++  // none.
++  void OnEmbeddedHostWindowChanged();
+   NativeWidgetNSWindowHost* host() { return host_; }
+   NativeWidgetNSWindowHostHelper* host_helper() { return host_helper_; }
+   remote_cocoa::mojom::TextInputHost* text_input_host() const {
+@@ -478,6 +496,14 @@ class REMOTE_COCOA_APP_SHIM_EXPORT NativeWidgetNSWindowBridge
+   NSObject<CommandDispatcherDelegate>* window_command_dispatcher_delegate_;
+ 
+   BridgedContentView* __strong bridged_view_;
++  // The view of another window that holds |bridged_view_|, if any.
++  NSView* __weak embedding_parent_view_ = nil;
++  EmbeddedWidgetHostWindowObserver* __strong embedded_observer_;
++  bool embedded_is_key_ = false;
++  // Where the content view is in |embedding_parent_view_|.
++  gfx::Rect embedded_bounds_;
++  // Puts |bridged_view_| in |embedding_parent_view_|.
++  void AttachContentViewToEmbeddingParent();
+   std::unique_ptr<remote_cocoa::ScopedNSViewIdMapping> bridged_view_id_mapping_;
+   ModalShowAnimationWithLayer* __strong show_animation_;
+   std::unique_ptr<CocoaMouseCapture> mouse_capture_;
+diff --git components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
+index 2edd13a..aa0e9ff 100644
+--- components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
++++ components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
+@@ -83,6 +83,90 @@ CG_EXTERN CGError CGSSetWindowCaptureExcludeShape(CGSConnectionID cid,
+                                                   CGRegionRef region);
+ CG_EXTERN CGRegionRef CGRegionCreateWithRect(CGRect rect);
+ 
++// Watches the window that hosts an embedded content view. See
++// NativeWidgetNSWindowBridge::SetEmbeddingParentView().
++@interface EmbeddedWidgetHostWindowObserver : NSObject
++- (instancetype)initWithBridge:(remote_cocoa::NativeWidgetNSWindowBridge*)bridge
++                        window:(NSWindow*)window;
++- (void)observeView:(NSView*)view;
++- (void)invalidate;
++@end
++
++@implementation EmbeddedWidgetHostWindowObserver {
++  raw_ptr<remote_cocoa::NativeWidgetNSWindowBridge> _bridge;
++  NSWindow* __weak _window;
++}
++
++- (instancetype)initWithBridge:(remote_cocoa::NativeWidgetNSWindowBridge*)bridge
++                        window:(NSWindow*)window {
++  if ((self = [super init])) {
++    _bridge = bridge;
++    _window = window;
++    if (window) {
++      NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
++      [center addObserver:self
++                 selector:@selector(onChanged:)
++                     name:NSWindowDidBecomeKeyNotification
++                   object:window];
++      [center addObserver:self
++                 selector:@selector(onChanged:)
++                     name:NSWindowDidResignKeyNotification
++                   object:window];
++      [window addObserver:self
++               forKeyPath:@"firstResponder"
++                  options:0
++                  context:nullptr];
++      // Where the view is on screen changes with the window's place.
++      [center addObserver:self
++                 selector:@selector(onGeometryChanged:)
++                     name:NSWindowDidMoveNotification
++                   object:window];
++    }
++  }
++  return self;
++}
++
++- (void)observeView:(NSView*)view {
++  view.postsFrameChangedNotifications = YES;
++  [NSNotificationCenter.defaultCenter
++      addObserver:self
++         selector:@selector(onGeometryChanged:)
++             name:NSViewFrameDidChangeNotification
++           object:view];
++}
++
++- (void)onGeometryChanged:(NSNotification*)notification {
++  if (_bridge) {
++    _bridge->UpdateWindowGeometry();
++  }
++}
++
++- (void)invalidate {
++  if (!_bridge) {
++    return;
++  }
++  _bridge = nullptr;
++  [NSNotificationCenter.defaultCenter removeObserver:self];
++  [_window removeObserver:self forKeyPath:@"firstResponder"];
++}
++
++- (void)onChanged:(NSNotification*)notification {
++  if (_bridge) {
++    _bridge->OnEmbeddedActivationMayHaveChanged();
++  }
++}
++
++- (void)observeValueForKeyPath:(NSString*)keyPath
++                      ofObject:(id)object
++                        change:(NSDictionary*)change
++                       context:(void*)context {
++  if (_bridge) {
++    _bridge->OnEmbeddedActivationMayHaveChanged();
++  }
++}
++
++@end
++
+ namespace remote_cocoa {
+ 
+ NSString* const kOpaqueFrameBackgroundViewIdentifier =
+@@ -694,6 +778,13 @@ void NativeWidgetNSWindowBridge::SetBounds(
+   live_resize_.pending_window_frame = std::nullopt;
+   live_resize_.queued_pending_window_frame = std::nullopt;
+ 
++  if (is_embedded()) {
++    embedded_bounds_ = new_bounds;
++    [bridged_view_ setFrame:new_bounds.ToCGRect()];
++    SendWindowFrameChangeToHost();
++    return;
++  }
++
+   // -[NSWindow contentMinSize] and [NSWindow contentMaxSize] are only checked
+   // by Cocoa for user-initiated resizes. This is not what toolkit-views
+   // expects, so clamp.
+@@ -802,6 +893,11 @@ void NativeWidgetNSWindowBridge::DestroyContentView() {
+   if (!bridged_view_)
+     return;
+   [bridged_view_ clearView];
++  if (is_embedded()) {
++    [embedded_observer_ invalidate];
++    embedded_observer_ = nil;
++    [bridged_view_ removeFromSuperview];
++  }
+   bridged_view_id_mapping_.reset();
+   bridged_view_ = nil;
+   [window_ setContentView:nil];
+@@ -848,7 +944,72 @@ void NativeWidgetNSWindowBridge::CreateContentView(
+     bridged_view_.layer.masksToBounds = YES;
+   }
+ 
+-  [window_ setContentView:bridged_view_];
++  if (is_embedded()) {
++    AttachContentViewToEmbeddingParent();
++  } else {
++    [window_ setContentView:bridged_view_];
++  }
++}
++
++void NativeWidgetNSWindowBridge::AttachContentViewToEmbeddingParent() {
++  NSView* parent_view = embedding_parent_view_;
++  if (!parent_view || !bridged_view_) {
++    return;
++  }
++  if ([window_ contentView] == bridged_view_) {
++    [window_ setContentView:[[NSView alloc] initWithFrame:NSZeroRect]];
++  }
++  [parent_view addSubview:bridged_view_];
++  if (!embedded_bounds_.IsEmpty()) {
++    [bridged_view_ setFrame:embedded_bounds_.ToCGRect()];
++  }
++  // Follows the parent's size, as a browser in a client's view does in Alloy
++  // style.
++  [bridged_view_ setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
++  [bridged_view_ setHidden:!wants_to_be_visible_];
++  OnEmbeddedHostWindowChanged();
++}
++
++void NativeWidgetNSWindowBridge::OnEmbeddedHostWindowChanged() {
++  [embedded_observer_ invalidate];
++  embedded_observer_ = nil;
++  if (!bridged_view_) {
++    return;
++  }
++  embedded_observer_ = [[EmbeddedWidgetHostWindowObserver alloc]
++      initWithBridge:this
++              window:[bridged_view_ window]];
++  [embedded_observer_ observeView:bridged_view_];
++  UpdateWindowGeometry();
++  OnEmbeddedActivationMayHaveChanged();
++}
++
++void NativeWidgetNSWindowBridge::OnEmbeddedActivationMayHaveChanged() {
++  if (!bridged_view_) {
++    return;
++  }
++  NSWindow* host_window = [bridged_view_ window];
++  NSResponder* first_responder = [host_window firstResponder];
++  const bool responder_in_view =
++      [first_responder isKindOfClass:[NSView class]] &&
++      [static_cast<NSView*>(first_responder) isDescendantOf:bridged_view_];
++  // The widget is key while the window that hosts it is and the keyboard is
++  // somewhere in its view.
++  const bool is_key = [host_window isKeyWindow] && responder_in_view;
++  if (is_key == embedded_is_key_) {
++    return;
++  }
++  embedded_is_key_ = is_key;
++  host_->OnWindowKeyStatusChanged(is_key, first_responder == bridged_view_,
++                                  [NSApp isFullKeyboardAccessEnabled]);
++}
++
++void NativeWidgetNSWindowBridge::SetEmbeddingParentView(NSView* parent_view) {
++  DCHECK(parent_view);
++  embedding_parent_view_ = parent_view;
++  // The window is only a handle from here on.
++  [window_ orderOut:nil];
++  AttachContentViewToEmbeddingParent();
+ }
+ 
+ void NativeWidgetNSWindowBridge::CloseWindow() {
+@@ -931,6 +1092,19 @@ void NativeWidgetNSWindowBridge::SetVisibilityState(
+   // can/will be activated.
+   bool session_restore_in_progress = false;
+ 
++  if (is_embedded()) {
++    wants_to_be_visible_ =
++        new_state != WindowVisibilityState::kHideWindow &&
++        new_state != WindowVisibilityState::kMiniaturizeWindow;
++    [bridged_view_ setHidden:!wants_to_be_visible_];
++    if (window_visible_ != wants_to_be_visible_) {
++      window_visible_ = wants_to_be_visible_;
++      NotifyVisibilityChangeDown();
++      host_->OnVisibilityChanged(window_visible_);
++    }
++    return;
++  }
++
+   // Restore Cocoa window state.
+   if (pending_restoration_data_) {
+     NSData* restore_ns_data = [NSData
+@@ -1577,6 +1751,10 @@ void NativeWidgetNSWindowBridge::RestoreChildModalFocusAfterResize() {
+ }
+ 
+ void NativeWidgetNSWindowBridge::OnVisibilityChanged() {
++  if (is_embedded()) {
++    // The handle window is never visible: see SetVisibilityState().
++    return;
++  }
+   const bool window_visible = [window_ isVisible];
+   if (window_visible_ == window_visible)
+     return;
+@@ -1598,7 +1776,7 @@ void NativeWidgetNSWindowBridge::OnVisibilityChanged() {
+     // list. Cocoa's childWindow management breaks down when child windows are
+     // hidden.
+     if (parent_)
+-      [parent_->ns_window() removeChildWindow:window_];
++      [parent_->hosting_window() removeChildWindow:window_];
+   }
+ 
+   // Showing a translucent window after hiding it should trigger shadow
+@@ -1760,6 +1938,12 @@ bool NativeWidgetNSWindowBridge::ShouldRunCustomAnimationFor(
+ }
+ 
+ bool NativeWidgetNSWindowBridge::RedispatchKeyEvent(NSEvent* event) {
++  if (is_embedded()) {
++    // The commands are the host application's: give its menu the key, as a
++    // browser in a client's view does in Alloy style.
++    return event.type == NSEventTypeKeyDown &&
++           [[NSApp mainMenu] performKeyEquivalent:event];
++  }
+   return [[window_ commandDispatcher] redispatchKeyEvent:event];
+ }
+ 
+@@ -1767,6 +1951,13 @@ NativeWidgetMacNSWindow* NativeWidgetNSWindowBridge::ns_window() {
+   return window_;
+ }
+ 
++NSWindow* NativeWidgetNSWindowBridge::hosting_window() {
++  if (is_embedded()) {
++    return [bridged_view_ window];
++  }
++  return window_;
++}
++
+ DragDropClient* NativeWidgetNSWindowBridge::drag_drop_client() {
+   return host_helper_->GetDragDropClient();
+ }
+@@ -1953,6 +2144,9 @@ void NativeWidgetNSWindowBridge::SetVisibleOnAllSpaces(bool always_visible) {
+ }
+ 
+ void NativeWidgetNSWindowBridge::MoveToActiveFullscreenSpace() {
++  if (is_embedded()) {
++    return;
++  }
+   // If we're still waiting for a previous collection behavior to be restored,
+   // then restore it now before temporarily changing it again.
+   RestoreCollectionBehavior();
+@@ -1980,6 +2174,9 @@ void NativeWidgetNSWindowBridge::MoveToActiveFullscreenSpace() {
+ }
+ 
+ void NativeWidgetNSWindowBridge::SetZoomed(bool zoomed) {
++  if (is_embedded()) {
++    return;
++  }
+   const bool window_zoomed = [window_ isZoomed];
+   if (window_zoomed == zoomed)
+     return;
+@@ -1987,6 +2184,15 @@ void NativeWidgetNSWindowBridge::SetZoomed(bool zoomed) {
+ }
+ 
+ void NativeWidgetNSWindowBridge::EnterFullscreen(int64_t target_display_id) {
++  if (is_embedded()) {
++    // The window is the client's, and whether it fills the screen is the
++    // client's to decide: it is told that the content asks for it (with CEF,
++    // CefDisplayHandler::OnFullscreenModeChange). The widget is told the
++    // transition is done, and the handle window stays hidden.
++    host_->OnWindowFullscreenTransitionStart(true);
++    host_->OnWindowFullscreenTransitionComplete(true);
++    return;
++  }
+   // Going fullscreen implicitly makes the window visible. AppKit does this.
+   // That is, -[NSWindow isVisible] is always true after a call to -[NSWindow
+   // toggleFullScreen:]. Unfortunately, this change happens after AppKit calls
+@@ -2011,6 +2217,12 @@ void NativeWidgetNSWindowBridge::EnterFullscreen(int64_t target_display_id) {
+ }
+ 
+ void NativeWidgetNSWindowBridge::ExitFullscreen() {
++  if (is_embedded()) {
++    // See EnterFullscreen().
++    host_->OnWindowFullscreenTransitionStart(false);
++    host_->OnWindowFullscreenTransitionComplete(false);
++    return;
++  }
+   fullscreen_controller_.ExitFullscreen();
+ }
+ 
+@@ -2033,6 +2245,10 @@ void NativeWidgetNSWindowBridge::SetCanAppearInExistingFullscreenSpaces(
+ }
+ 
+ void NativeWidgetNSWindowBridge::SetMiniaturized(bool miniaturized) {
++  if (is_embedded()) {
++    // The handle window is never shown, in the Dock either.
++    return;
++  }
+ 
+   if (miniaturized) {
+     wants_to_be_visible_ = false;
+@@ -2163,6 +2379,10 @@ void NativeWidgetNSWindowBridge::SetIgnoresMouseEvents(
+ }
+ 
+ void NativeWidgetNSWindowBridge::MakeFirstResponder() {
++  if (is_embedded()) {
++    [[bridged_view_ window] makeFirstResponder:bridged_view_];
++    return;
++  }
+   [window_ makeFirstResponder:bridged_view_];
+ }
+ 
+@@ -2231,7 +2451,7 @@ void NativeWidgetNSWindowBridge::RemoveChildWindow(
+   // Note the child is sometimes removed already by AppKit. This depends on OS
+   // version, and possibly some unpredictable reference counting. Removing it
+   // here should be safe regardless.
+-  [window_ removeChildWindow:child->window_];
++  [hosting_window() removeChildWindow:child->window_];
+ }
+ 
+ ////////////////////////////////////////////////////////////////////////////////
+@@ -2242,7 +2462,7 @@ void NativeWidgetNSWindowBridge::OrderChildren() {
+   // switch to that space (https://crbug.com/783521, https://crbug.com/798792).
+   // Bail here (and call OrderChildren() in a few places) to defer adding
+   // children until the window is visible.
+-  NSWindow* window = window_;
++  NSWindow* window = hosting_window();
+   if (!window.visible || !window.onActiveSpace) {
+     return;
+   }
+@@ -2357,6 +2577,27 @@ void NativeWidgetNSWindowBridge::UpdateWindowGeometry() {
+ 
+ bool NativeWidgetNSWindowBridge::SendWindowFrameChangeToHost(
+     std::optional<NSRect> pending_window_frame) {
++  if (is_embedded()) {
++    // Where the view is on screen, or its bounds as they were given until it
++    // is in a window.
++    NSRect view_frame = embedded_bounds_.ToCGRect();
++    if (NSWindow* host_window = [bridged_view_ window]) {
++      view_frame = [host_window
++          convertRectToScreen:[bridged_view_ convertRect:[bridged_view_ bounds]
++                                                  toView:nil]];
++    }
++    // Keep the handle where the view is, for what asks the window its place
++    // or its screen.
++    if (!NSEqualRects([window_ frame], view_frame) &&
++        !NSIsEmptyRect(view_frame)) {
++      [window_ setFrame:view_frame display:NO];
++    }
++    const gfx::Rect view_in_screen = gfx::ScreenRectFromNSRect(view_frame);
++    const bool size_changed = content_dip_size_ != view_in_screen.size();
++    content_dip_size_ = view_in_screen.size();
++    host_->OnWindowGeometryChanged(view_in_screen, view_in_screen);
++    return size_changed;
++  }
+   NSRect current_window_frame = [window_ frame];
+   NSRect window_frame_for_compositor =
+       pending_window_frame.value_or(current_window_frame);
+@@ -2406,7 +2647,7 @@ void NativeWidgetNSWindowBridge::ShowAsModalSheet() {
+   window_visible_ = true;
+   host_->OnVisibilityChanged(window_visible_);
+ 
+-  NSWindow* parent_window = parent_->ns_window();
++  NSWindow* parent_window = parent_->hosting_window();
+   if (NativeWidgetMacNSWindow* parent_widget_window =
+           base::apple::ObjCCast<NativeWidgetMacNSWindow>(parent_window)) {
+     parent_window = [parent_widget_window preferredSheetParent];
+diff --git ui/views/cocoa/native_widget_mac_ns_window_host.mm ui/views/cocoa/native_widget_mac_ns_window_host.mm
+index 74bbf49..31730e8 100644
+--- ui/views/cocoa/native_widget_mac_ns_window_host.mm
++++ ui/views/cocoa/native_widget_mac_ns_window_host.mm
+@@ -21,6 +21,7 @@
+ #include "components/remote_cocoa/app_shim/immersive_mode_controller_cocoa.h"
+ #include "components/remote_cocoa/app_shim/mouse_capture.h"
+ #include "components/remote_cocoa/app_shim/native_widget_mac_nswindow.h"
++#import "components/remote_cocoa/app_shim/bridged_content_view.h"
+ #include "components/remote_cocoa/app_shim/native_widget_ns_window_bridge.h"
+ #include "components/remote_cocoa/browser/ns_view_ids.h"
+ #include "components/remote_cocoa/browser/window.h"
+@@ -293,6 +294,19 @@ NativeWidgetMacNSWindowHost* NativeWidgetMacNSWindowHost::GetFromNativeWindow(
+ // static
+ NativeWidgetMacNSWindowHost* NativeWidgetMacNSWindowHost::GetFromNativeView(
+     gfx::NativeView native_view) {
++  // A widget whose content is hosted in a view of another window is not found
++  // through that window: look for its content view above |native_view|.
++  for (NSView* view = native_view.GetNativeNSView(); view;
++       view = view.superview) {
++    if (BridgedContentView* content_view =
++            base::apple::ObjCCast<BridgedContentView>(view)) {
++      remote_cocoa::NativeWidgetNSWindowBridge* bridge = content_view.bridge;
++      if (bridge && bridge->is_embedded()) {
++        return GetFromNativeWindow(gfx::NativeWindow(bridge->ns_window()));
++      }
++      break;
++    }
++  }
+   return GetFromNativeWindow(
+       gfx::NativeWindow(native_view.GetNativeNSView().window));
+ }
+diff --git ui/views/controls/menu/menu_runner_impl_cocoa.mm ui/views/controls/menu/menu_runner_impl_cocoa.mm
+index 3c181da..039a030 100644
+--- ui/views/controls/menu/menu_runner_impl_cocoa.mm
++++ ui/views/controls/menu/menu_runner_impl_cocoa.mm
+@@ -89,8 +89,11 @@ void MenuRunnerImplCocoa::RunMenuAt(
+   closing_event_time_ = base::TimeTicks();
+   running_ = true;
+ 
+-  NSWindow* window = parent->GetNativeWindow().GetNativeNSWindow();
+   NSView* view = parent->GetNativeView().GetNativeNSView();
++  // The view's window is not the widget's when the widget's content is hosted
++  // in a view of another window.
++  NSWindow* window =
++      view.window ?: parent->GetNativeWindow().GetNativeNSWindow();
+ 
+   ui::ShowContextMenu(
+       menu_controller_.menu,
+diff --git ui/views/controls/webview/unhandled_keyboard_event_handler_mac.mm ui/views/controls/webview/unhandled_keyboard_event_handler_mac.mm
+index 04f7977..1070cbc 100644
+--- ui/views/controls/webview/unhandled_keyboard_event_handler_mac.mm
++++ ui/views/controls/webview/unhandled_keyboard_event_handler_mac.mm
+@@ -6,6 +6,9 @@
+ 
+ #include "components/input/native_web_keyboard_event.h"
+ #include "ui/gfx/native_ui_types.h"
++#include "ui/views/focus/focus_manager.h"
++#include "ui/views/view.h"
++#include "ui/views/widget/widget.h"
+ #import "ui/views/cocoa/native_widget_mac_ns_window_host.h"
+ 
+ namespace views {
+@@ -21,6 +24,13 @@ bool UnhandledKeyboardEventHandler::HandleNativeKeyboardEvent(
+   NSEvent* ns_event = event.os_event.Get();
+   auto* host = views::NativeWidgetMacNSWindowHost::GetFromNativeWindow(
+       gfx::NativeWindow(ns_event.window));
++  if (!host && focus_manager && focus_manager->GetFocusedView() &&
++      focus_manager->GetFocusedView()->GetWidget()) {
++    // The event's window is not a widget's when the widget's content is hosted
++    // in a view of another window: go by the widget that has the focus.
++    host = views::NativeWidgetMacNSWindowHost::GetFromNativeWindow(
++        focus_manager->GetFocusedView()->GetWidget()->GetNativeWindow());
++  }
+   if (host) {
+     return host->RedispatchKeyEvent(ns_event);
+   }
+diff --git ui/views/widget/native_widget_mac.mm ui/views/widget/native_widget_mac.mm
+index 00a2d1a..deda859 100644
+--- ui/views/widget/native_widget_mac.mm
++++ ui/views/widget/native_widget_mac.mm
+@@ -311,6 +311,12 @@ void NativeWidgetMac::InitNativeWidget(Widget::InitParams params) {
+     NativeWidgetMacNSWindow* window =
+         CreateNSWindow(create_window_params.get());
+     ns_window_host_->CreateInProcessNSWindowBridge(window);
++    // A child widget whose parent is a view that no widget owns is hosted in
++    // that view, as it is in a native window on other platforms.
++    if (params.child && params.parent && !parent_host) {
++      ns_window_host_->GetInProcessNSWindowBridge()->SetEmbeddingParentView(
++          params.parent.GetNativeNSView());
++    }
+   }
+ 
+   // If the z-order wasn't specifically set to something other than `kNormal`,
+@@ -463,6 +469,11 @@ gfx::NativeView NativeWidgetMac::GetNativeView() const {
+   // When a widget becomes a subwidget, its contentView moves to an another
+   // NSWindow. When this happens, the window's contentView will be nil.
+   // Return the cached original contentView instead.
++  // The content view of a widget hosted in a view of another window.
++  if (auto* bridge = GetInProcessNSWindowBridge();
++      bridge && bridge->is_embedded() && bridge->ns_view()) {
++    return gfx::NativeView(bridge->ns_view());
++  }
+   NSView* contentView = (__bridge NSView*)GetNativeWindowProperty(
+       views::NativeWidgetMacNSWindowHost::kMovedContentNSView);
+   if (contentView) {
+@@ -1337,8 +1348,13 @@ NativeWidgetPrivate* NativeWidgetPrivate::CreateNativeWidget(
+ // static
+ NativeWidgetPrivate* NativeWidgetPrivate::GetNativeWidgetForNativeView(
+     gfx::NativeView native_view) {
+-  return GetNativeWidgetForNativeWindow(
+-      gfx::NativeWindow([native_view.GetNativeNSView() window]));
++  // By the view and not by its window: a widget's content can be hosted in a
++  // view of a window that is not the widget's.
++  if (NativeWidgetMacNSWindowHost* ns_window_host_impl =
++          NativeWidgetMacNSWindowHost::GetFromNativeView(native_view)) {
++    return ns_window_host_impl->native_widget_mac();
++  }
++  return nullptr;  // Not created by NativeWidgetMac.
+ }
+ 
+ // static

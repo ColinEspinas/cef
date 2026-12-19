@@ -149,8 +149,8 @@ typedef struct _cef_window_info_t {
 
   ///
   /// Optionally change the runtime style. Alloy style will always be used if
-  /// |windowless_rendering_enabled| is true or if |parent_view| is provided.
-  /// See cef_runtime_style_t documentation for details.
+  /// |windowless_rendering_enabled| is true. See cef_runtime_style_t
+  /// documentation for details.
   ///
   cef_runtime_style_t runtime_style;
 } cef_window_info_t;

@@ -228,15 +228,6 @@ void CefBrowserCreateParams::MaybeSetWindowInfo(
     allow_chrome_style = false;
   }
 
-#if BUILDFLAG(IS_MAC)
-  if (allow_chrome_style &&
-      chrome_child_window::HasParentHandle(new_window_info)) {
-    // Chrome style is not supported with native parent on MacOS. See issue
-    // #3294.
-    allow_chrome_style = false;
-  }
-#endif
-
   DCHECK(allow_alloy_style || allow_chrome_style);
 
   bool reset_style = false;

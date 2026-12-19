@@ -6,6 +6,7 @@
 
 #include "cef/libcef/browser/chrome/views/browser_platform_delegate_chrome_views.h"
 #include "cef/libcef/browser/views/browser_view_impl.h"
+#include "cef/libcef/browser/views/view_util.h"
 #include "cef/libcef/browser/views/window_impl.h"
 #include "ui/gfx/native_ui_types.h"
 
@@ -26,8 +27,8 @@ gfx::AcceleratedWidget GetParentWidget(const CefWindowInfo& window_info) {
 #if !BUILDFLAG(IS_MAC)
   return window_info.parent_window;
 #else
-  // Chrome style is not supported with native parent on MacOS. See issue #3294.
-  return gfx::kNullAcceleratedWidget;
+  // The parent NSView. CefWindowView::CreateWidget hosts the Widget in it.
+  return view_util::GetHandleForParentView(window_info.parent_view);
 #endif
 }
 
