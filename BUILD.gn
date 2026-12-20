@@ -1896,6 +1896,7 @@ if (is_mac) {
     ]
   }
 
+  if (enable_swiftshader) {
   # Add the SwiftShader .dylibs in the MODULE_DIR of the Framework app bundle.
   bundle_data("cef_framework_swiftshader_binaries") {
     sources = [
@@ -1908,6 +1909,7 @@ if (is_mac) {
     public_deps = [
       "//ui/gl:swiftshader_vk_library_copy",
     ]
+  }
   }
 
   # Add the Vulkan loader .dylib in the MODULE_DIR of the Framework app bundle.
@@ -1940,9 +1942,11 @@ if (is_mac) {
     deps = libcef_deps_common + [
       ":cef_framework_cef_binaries",
       ":cef_framework_resources",
-      ":cef_framework_swiftshader_binaries",
       ":cef_framework_vulkan_binaries",
     ]
+    if (enable_swiftshader) {
+      deps += [ ":cef_framework_swiftshader_binaries" ]
+    }
 
     if (!use_static_angle) {
       deps += [ ":cef_framework_angle_binaries" ]
