@@ -109,11 +109,18 @@ def setup():
   print('\nNow work in %s (its "origin" is the fork), and run "build" from there.' % SRC_CEF)
 
 
+def revert():
+  """Every file a patch names, back to Chromium's own. CEF's --reapply
+  would apply on top of what is there; --revert only undoes."""
+  run([sys.executable, os.path.join('tools', 'patch_updater.py'), '--revert'], SRC_CEF)
+
+
 def sync():
   """Chromium's files made to match the patches of the commit checked out in
   src/cef: each patched file is reverted, then every patch applied again."""
   need_tree()
-  run([sys.executable, os.path.join('tools', 'patch_updater.py'), '--reapply'], SRC_CEF)
+  revert()
+  run([sys.executable, os.path.join('tools', 'patcher.py')], SRC_CEF)
 
 
 def profiles():
@@ -128,7 +135,10 @@ def build():
   need_tree()
   if any(a.startswith('chrome_pgo_phase=2') for a in gn_args()):
     profiles()
-  # Applies the patches not applied yet and writes the build files.
+  # The hook applies every patch, on top of what is there: undone first, a
+  # build can run again over one before it, or after "sync".
+  revert()
+  # Applies the patches and writes the build files.
   run([sys.executable, os.path.join('tools', 'gclient_hook.py')], SRC_CEF)
   out_dir = os.path.join(SRC, 'out', OUT)
   if SYSTEM == 'macos':
