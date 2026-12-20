@@ -1,0 +1,25 @@
+{
+  "cef_version": "158.0.7",
+  "cef_branch": "8127",
+  "fork": "https://github.com/ColinEspinas/cef.git",
+  "fork_repo": "ColinEspinas/cef",
+  "fork_branch": "navi-8127",
+  "gn_args": {
+    "common": [
+      "is_official_build=true",
+      "chrome_pgo_phase=2",
+      "symbol_level=1",
+      "proprietary_codecs=true",
+      "ffmpeg_branding=Chrome",
+      "enable_mse_mpeg2ts_stream_parser=true",
+      "translate_genders=false",
+      "enable_remoting=false"
+    ],
+    "macos": [
+      "enable_swiftshader=false",
+      "enable_swiftshader_vulkan=false"
+    ],
+    "windows": [],
+    "linux": []
+  }
+}
