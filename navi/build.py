@@ -11,6 +11,7 @@ Windows and Linux; see README.md beside it.
   python3 navi/build.py status     what this machine has
   python3 navi/build.py resave <patch> [file...]   write one of our patches again
   python3 navi/build.py check-patches   that the patches give the files as they are
+  python3 navi/build.py port <branch>   our commits onto another release branch of CEF
 
 The work folder holds depot_tools, download/chromium/src (with this fork as
 src/cef), navi-cef/ (the layout) and dist/ (the archives). It is the folder
@@ -300,6 +301,72 @@ def check_patches():
   print('%d files are what the %d patches give' % (len(files), len(patch_names())))
 
 
+def git(*args, check=True):
+  r = subprocess.run(['git'] + list(args), cwd=CEF, capture_output=True, text=True)
+  if check and r.returncode != 0:
+    sys.exit('git %s: %s' % (' '.join(args), r.stderr.strip()))
+  return r
+
+
+def our_patch_entries(text):
+  """The entries of patch.cfg for the patches recipe.json says are ours."""
+  blocks = []
+  for name in RECIPE['patches']:
+    end = text.index("'name': '%s'" % name)
+    blocks.append(text[text.rindex('\n  {\n', 0, end) + 1:text.index('\n  }', end) + 4])
+  return blocks
+
+
+def port(branch):
+  """Makes navi-<branch> from CEF's release branch <branch> with our commits
+  on it, in order. patch.cfg is the one file both sides change at the same
+  place, at its end: it is taken as CEF has it, with our entries after. What
+  is left is to fit our patches to the new Chromium (see README.md)."""
+  old = RECIPE['cef_branch']
+  if git('status', '--porcelain', '--untracked-files=no').stdout.strip():
+    sys.exit('commit or put away what is changed first')
+  upstream = 'https://github.com/chromiumembedded/cef.git'
+  git('fetch', '-q', upstream, old, branch)
+  base_old = git('rev-parse', 'FETCH_HEAD').stdout.split()[0]
+  git('fetch', '-q', upstream, branch)
+  commits = git('rev-list', '--reverse', '%s..HEAD' % base_old).stdout.split()
+  entries = our_patch_entries(open(os.path.join(CEF, 'patch', 'patch.cfg')).read())
+  git('checkout', '-q', '-b', 'navi-' + branch, 'FETCH_HEAD')
+  cfg = os.path.join(CEF, 'patch', 'patch.cfg')
+  for commit in commits:
+    title = git('log', '-1', '--format=%s', commit).stdout.strip()
+    if git('cherry-pick', commit, check=False).returncode == 0:
+      print('carried over: %s' % title)
+      continue
+    conflicts = git('diff', '--name-only', '--diff-filter=U').stdout.split()
+    if conflicts != ['patch/patch.cfg']:
+      sys.exit('"%s" does not apply to %s: %s\nFix them, `git add`, `git cherry-pick --continue`, '
+               'and carry the commits after it over by hand.' % (title, branch, ', '.join(conflicts)))
+    # CEF's file, then every entry of ours that this commit and those before it brought.
+    git('checkout', '--ours', 'patch/patch.cfg')
+    theirs = git('show', '%s:patch/patch.cfg' % commit).stdout
+    text = open(cfg).read().rstrip()
+    assert text.endswith(']')
+    text = text[:-1].rstrip()
+    for entry in entries:
+      name = entry.split("'name': '")[1].split("'")[0]
+      if "'name': '%s'" % name in theirs and "'name': '%s'" % name not in text:
+        text = text.rstrip(',') + ',\n' + entry.rstrip(',')
+    open(cfg, 'w').write(text + '\n]\n')
+    git('add', 'patch/patch.cfg')
+    git('-c', 'core.editor=true', 'cherry-pick', '--continue')
+    print('carried over: %s (patch.cfg: CEF\'s, with our entries after)' % title)
+  recipe_path = os.path.join(HERE, 'recipe.json')
+  recipe = json.load(open(recipe_path))
+  recipe['cef_branch'] = branch
+  recipe['fork_branch'] = 'navi-' + branch
+  json.dump(recipe, open(recipe_path, 'w'), indent=2)
+  open(recipe_path, 'a').write('\n')
+  print('\nOn navi-%s. recipe.json names the branch, not committed: set "cef_version" in it to '
+        'the CEF version of this branch, then commit. Next: a checkout of its Chromium, and our '
+        'patches fitted to it.' % branch)
+
+
 def status():
   print('system        %s' % PLATFORM)
   print('work folder   %s' % WORK)
@@ -317,6 +384,8 @@ def main():
   step = sys.argv[1] if len(sys.argv) > 1 else ''
   if step == 'publish' and len(sys.argv) == 3:
     publish(sys.argv[2])
+  elif step == 'port' and len(sys.argv) == 3:
+    port(sys.argv[2])
   elif step == 'resave' and len(sys.argv) >= 3:
     resave(sys.argv[2], sys.argv[3:])
   elif step in steps and len(sys.argv) == 2:

@@ -4,6 +4,10 @@
   "fork": "https://github.com/ColinEspinas/cef.git",
   "fork_repo": "ColinEspinas/cef",
   "fork_branch": "navi-8127",
+  "patches": [
+    "views_widget_mac_embedded_3294",
+    "build_swiftshader_optional"
+  ],
   "gn_args": {
     "common": [
       "is_official_build=true",

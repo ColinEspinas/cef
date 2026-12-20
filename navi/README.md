@@ -25,6 +25,7 @@ Two commits of CEF's own code, and two patches to Chromium, last in
 
 A change goes in a patch only when CEF's own code cannot do it, one purpose
 a patch, written as it would be offered upstream.
+A new patch of ours is also named in `recipe.json`, under `patches`.
 
 ## Building
 
@@ -119,9 +120,12 @@ later build of it). About once a week while the branch is the stable one.
 **Chromium moves to a new version** (a new CEF branch, about every four
 weeks). The same, and more:
 
-1. Make `navi-<new branch>` from CEF's new release branch and cherry-pick
-   our commits onto it. Change `cef_version`, `cef_branch` and
-   `fork_branch` in `recipe.json`.
+1. `python3 navi/build.py port <new branch>` makes `navi-<new branch>`
+   from CEF's new release branch and carries our commits onto it. Where
+   both sides added to the end of `patch/patch.cfg` it takes CEF's file
+   and puts our entries after (the patches `recipe.json` lists as ours).
+   Set `cef_version` in `recipe.json` and commit. Tried on 2026-12-20
+   from 8127 to 8195: the four commits carried over.
 2. A new Chromium is a new download: `setup` in a new work folder, or
    CEF's `automate-git.py` with `--force-clean` on the old one.
 3. Our patches are the work. `build_swiftshader_optional` is a few lines
@@ -134,4 +138,14 @@ weeks). The same, and more:
    by hand in the ADR (typing, focus, dialogs, full screen, extensions,
    codecs), publish, and move `cef.lock.json`.
 
-The old branch stays, for an older Navi to be built again.
+The old branch stays, for an older Navi to be built again and for a fix
+to what is shipped while the next is fitted. The fork's default branch on
+GitHub is moved to the new one when Navi ships with it.
+
+## Why a branch for each version
+
+CEF has a release branch for each Chromium version, and ours follow them
+one for one: nothing is ever pushed over, a release's tag stays on a
+branch, and the version that ships can be fixed while the next is made.
+One `navi` branch moved from version to version would have to be
+rewritten each time.
