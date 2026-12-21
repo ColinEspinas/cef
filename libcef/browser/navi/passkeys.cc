@@ -29,6 +29,7 @@
 #include "cef/libcef/browser/browser_host_base.h"
 #include "cef/libcef/browser/frame_host_impl.h"
 #include "cef/libcef/browser/thread_util.h"
+#include "chrome/browser/password_manager/chrome_password_manager_client.h"
 #include "chrome/browser/password_manager/chrome_webauthn_credentials_delegate.h"
 #include "chrome/browser/password_manager/chrome_webauthn_credentials_delegate_factory.h"
 #include "components/password_manager/core/browser/passkey_credential.h"
@@ -124,6 +125,8 @@ CEF_EXPORT void cef_navi_passkeys_observe(cef_navi_passkeys_changed_t changed,
   CEF_REQUIRE_UIT_RETURN_VOID();
   Observer::Get().changed = changed;
   Observer::Get().data = data;
+  // One list under the field, the application's.
+  ChromePasswordManagerClient::SetPasskeysShownByEmbedder(changed != nullptr);
 }
 
 CEF_EXPORT int cef_navi_passkeys_get(int browser_id,

@@ -64,8 +64,9 @@ typedef void (*cef_navi_passkeys_changed_t)(void* data,
                                             const char* frame_id);
 
 ///
-/// Calls `changed` with `data` from now on. A later call takes the place of
-/// the one before; NULL stops it.
+/// Calls `changed` with `data` from now on, and keeps Chromium's own popup
+/// from listing passkeys: the application does. A later call takes the place
+/// of the one before; NULL stops it, and gives the popup its passkeys back.
 ///
 CEF_EXPORT void cef_navi_passkeys_observe(cef_navi_passkeys_changed_t changed,
                                           void* data);
