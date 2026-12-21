@@ -1,0 +1,93 @@
+diff --git chrome/browser/password_manager/chrome_password_manager_client.cc chrome/browser/password_manager/chrome_password_manager_client.cc
+index 6f0f085..45c4d70 100644
+--- chrome/browser/password_manager/chrome_password_manager_client.cc
++++ chrome/browser/password_manager/chrome_password_manager_client.cc
+@@ -20,7 +20,9 @@
+ #include "base/json/json_writer.h"
+ #include "base/memory/ptr_util.h"
+ #include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
+ #include "base/metrics/histogram_functions.h"
++#include "base/no_destructor.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/time/time.h"
+ #include "base/types/expected.h"
+@@ -243,8 +245,50 @@ namespace {
+ constexpr char kPasswordBreachEntryTrigger[] = "PASSWORD_ENTRY";
+ #endif
+ 
++bool g_passkeys_shown_by_embedder = false;
++
++// What the popup is given when the embedder shows the passkeys itself: there
++// are none, and none are to come. Callers do not all expect a null delegate.
++class NoPasskeysDelegate final
++    : public password_manager::WebAuthnCredentialsDelegate {
++ public:
++  void LaunchSecurityKeyOrHybridFlow() override {}
++  std::optional<std::string> GetCableQrString() const override {
++    return std::nullopt;
++  }
++  void SelectPasskey(const std::string& backend_id,
++                     OnPasskeySelectedCallback callback) override {
++    std::move(callback).Run();
++  }
++  base::expected<const std::vector<password_manager::PasskeyCredential>*,
++                 PasskeysUnavailableReason>
++  GetPasskeys() const override {
++    return base::unexpected(PasskeysUnavailableReason::kRequestAborted);
++  }
++  void NotifyForPasskeysDisplay() override {}
++  bool IsSecurityKeyOrHybridFlowAvailable() const override { return false; }
++  void RequestNotificationWhenPasskeysReady(
++      base::OnceClosure callback) override {
++    std::move(callback).Run();
++  }
++  bool HasPendingPasskeySelection() override { return false; }
++  base::WeakPtr<password_manager::WebAuthnCredentialsDelegate> AsWeakPtr()
++      override {
++    return weak_ptr_factory_.GetWeakPtr();
++  }
++
++ private:
++  base::WeakPtrFactory<NoPasskeysDelegate> weak_ptr_factory_{this};
++};
++
+ }  // namespace
+ 
++// static
++void ChromePasswordManagerClient::SetPasskeysShownByEmbedder(
++    bool shown_by_embedder) {
++  g_passkeys_shown_by_embedder = shown_by_embedder;
++}
++
+ // static
+ void ChromePasswordManagerClient::CreateForWebContents(
+     content::WebContents* contents) {
+@@ -1430,6 +1474,10 @@ bool ChromePasswordManagerClient::IsChromeSigninPage() const {
+ password_manager::WebAuthnCredentialsDelegate*
+ ChromePasswordManagerClient::GetWebAuthnCredentialsDelegateForDriver(
+     PasswordManagerDriver* driver) {
++  if (g_passkeys_shown_by_embedder) {
++    static base::NoDestructor<NoPasskeysDelegate> no_passkeys;
++    return no_passkeys.get();
++  }
+   auto* frame_host =
+       static_cast<password_manager::ContentPasswordManagerDriver*>(driver)
+           ->render_frame_host();
+diff --git chrome/browser/password_manager/chrome_password_manager_client.h chrome/browser/password_manager/chrome_password_manager_client.h
+index 72a21b7..4e24dd0 100644
+--- chrome/browser/password_manager/chrome_password_manager_client.h
++++ chrome/browser/password_manager/chrome_password_manager_client.h
+@@ -132,6 +132,12 @@ class ChromePasswordManagerClient
+ #endif  // BUILDFLAG(IS_ANDROID)
+ 
+   static void CreateForWebContents(content::WebContents* contents);
++
++  // Whether the embedder shows the passkeys of a conditional request itself,
++  // read from ChromeWebAuthnCredentialsDelegate. The popup of the password
++  // manager then offers none. UI thread only.
++  static void SetPasskeysShownByEmbedder(bool shown_by_embedder);
++
+   static void BindPasswordGenerationDriver(
+       mojo::PendingAssociatedReceiver<autofill::mojom::PasswordGenerationDriver>
+           receiver,

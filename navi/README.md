@@ -15,7 +15,7 @@ in Navi's `docs/adr/0006-own-cef-build-for-extensions-on-macos.md`.
 
 ## What we change
 
-A few commits of CEF's own code, and three patches to Chromium, last in
+A few commits of CEF's own code, and four patches to Chromium, last in
 `patch/patch.cfg`:
 
 - `views_widget_mac_embedded_3294`: on macOS, a browser in Chrome's style
@@ -24,6 +24,9 @@ A few commits of CEF's own code, and three patches to Chromium, last in
   SwiftShader.
 - `webauthn_mac_presentation_window`: on macOS, the system's passkey sheet
   opens on the window the page is in.
+- `webauthn_passkeys_shown_by_embedder`: an application that lists a page's
+  passkeys itself (`include/navi/cef_navi_passkeys.h`) keeps Chromium's
+  popup from listing them too.
 
 A change goes in a patch only when CEF's own code cannot do it, one purpose
 a patch, written as it would be offered upstream.
