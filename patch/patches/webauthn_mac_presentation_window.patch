@@ -1,0 +1,16 @@
+diff --git chrome/browser/webauthn/chrome_authenticator_request_delegate.cc chrome/browser/webauthn/chrome_authenticator_request_delegate.cc
+index 6c8b888..88e1450 100644
+--- chrome/browser/webauthn/chrome_authenticator_request_delegate.cc
++++ chrome/browser/webauthn/chrome_authenticator_request_delegate.cc
+@@ -1419,7 +1419,10 @@ void ChromeAuthenticatorRequestDelegate::ConfigureNSWindow(
+   const views::Widget* widget = views::Widget::GetTopLevelWidgetForNativeView(
+       web_contents->GetNativeView());
+   if (widget) {
+-    const gfx::NativeWindow window = widget->GetNativeWindow();
++    // The window the page is in, which is not the widget's own when the
++    // widget is hosted in a view of another window: that one is never shown,
++    // and macOS presents its passkey sheet on the window it is given.
++    const gfx::NativeWindow window = web_contents->GetTopLevelNativeWindow();
+     if (window) {
+       discovery_factory->set_nswindow(window);
+     }

@@ -6,7 +6,8 @@
   "fork_branch": "navi-8127",
   "patches": [
     "views_widget_mac_embedded_3294",
-    "build_swiftshader_optional"
+    "build_swiftshader_optional",
+    "webauthn_mac_presentation_window"
   ],
   "gn_args": {
     "common": [

@@ -15,13 +15,15 @@ in Navi's `docs/adr/0006-own-cef-build-for-extensions-on-macos.md`.
 
 ## What we change
 
-Two commits of CEF's own code, and two patches to Chromium, last in
+A few commits of CEF's own code, and three patches to Chromium, last in
 `patch/patch.cfg`:
 
 - `views_widget_mac_embedded_3294`: on macOS, a browser in Chrome's style
   inside a view the application gives (CEF issue 3294).
 - `build_swiftshader_optional`: a Mac bundle can be built without
   SwiftShader.
+- `webauthn_mac_presentation_window`: on macOS, the system's passkey sheet
+  opens on the window the page is in.
 
 A change goes in a patch only when CEF's own code cannot do it, one purpose
 a patch, written as it would be offered upstream.
