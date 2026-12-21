@@ -699,6 +699,7 @@ source_set("libcef_static") {
     "libcef/browser/net/crlset_file_util_impl.cc",
     "libcef/browser/net/throttle_handler.cc",
     "libcef/browser/net/throttle_handler.h",
+    "libcef/browser/navi/extension_actions.cc",
     "libcef/browser/net_service/browser_urlrequest_impl.cc",
     "libcef/browser/net_service/browser_urlrequest_impl.h",
     "libcef/browser/net_service/cookie_helper.cc",

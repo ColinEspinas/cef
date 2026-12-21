@@ -43,6 +43,7 @@
       'include/internal/cef_string_wrappers.h',
       'include/internal/cef_time_wrappers.h',
       'include/internal/cef_types_wrappers.h',
+      'include/navi/cef_navi_extension_actions.h',
     ],
     'includes_common_capi': [
       'include/cef_id_mappers.h',
