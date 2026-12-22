@@ -22,7 +22,7 @@ import datetime, hashlib, json, os, platform, shutil, subprocess, sys, tarfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CEF = os.path.dirname(HERE)
-RECIPE = json.load(open(os.path.join(HERE, 'recipe.json')))
+RECIPE = json.load(open(os.path.join(HERE, 'recipe.json'), encoding='utf-8'))
 VERSION = RECIPE['cef_version']
 
 SYSTEM = {'Darwin': 'macos', 'Windows': 'windows', 'Linux': 'linux'}[platform.system()]
@@ -119,7 +119,7 @@ def patched_files():
   """Every file a patch changes, in Chromium's tree or the repository the
   patch names."""
   scope = {}
-  exec(open(os.path.join(SRC_CEF, 'patch', 'patch.cfg')).read(), scope)
+  exec(open(os.path.join(SRC_CEF, 'patch', 'patch.cfg'), encoding='utf-8').read(), scope)
   for p in scope['patches']:
     root = os.path.join(SRC, p.get('path', ''))
     for f in patch_files(p['name']):
@@ -223,7 +223,7 @@ def package():
     shutil.copy2(os.path.join(dist, name), LAYOUT)
   # The crate reads the version from the name, and refuses a later one.
   json.dump({'type': 'minimal', 'name': 'cef_binary_%s+navi_%s_minimal.tar.bz2' % (VERSION, PLATFORM),
-             'sha1': 'local-build'}, open(os.path.join(LAYOUT, 'archive.json'), 'w'), indent=2)
+             'sha1': 'local-build'}, open(os.path.join(LAYOUT, 'archive.json'), 'w', encoding='utf-8'), indent=2)
   made = {
       'cef_version': VERSION,
       'platform': PLATFORM,
@@ -234,7 +234,7 @@ def package():
       'distribution': os.path.basename(dist),
       'built': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ'),
   }
-  json.dump(made, open(os.path.join(LAYOUT, 'navi-cef.json'), 'w'), indent=2)
+  json.dump(made, open(os.path.join(LAYOUT, 'navi-cef.json'), 'w', encoding='utf-8'), indent=2)
   os.makedirs(DIST, exist_ok=True)
   archive = os.path.join(DIST, ARCHIVE)
   print('packing %s' % archive, flush=True)
@@ -242,7 +242,7 @@ def package():
     for name in sorted(os.listdir(LAYOUT)):
       tar.add(os.path.join(LAYOUT, name), arcname=name)
   digest = sha256(archive)
-  open(archive + '.sha256', 'w').write('%s  %s\n' % (digest, ARCHIVE))
+  open(archive + '.sha256', 'w', encoding='utf-8').write('%s  %s\n' % (digest, ARCHIVE))
   shutil.copy2(os.path.join(LAYOUT, 'navi-cef.json'), archive[:-len('.tar.bz2')] + '.json')
   print('%s\n  %d bytes\n  sha256 %s' % (archive, os.path.getsize(archive), digest))
   if not made['cef_tree_clean']:
@@ -253,7 +253,7 @@ def publish(tag):
   """The archive, its checksum and what it was made from, on a release of the
   fork named `tag`, made at the commit that was built if it is not there."""
   archive = os.path.join(DIST, ARCHIVE)
-  made = json.load(open(archive[:-len('.tar.bz2')] + '.json'))
+  made = json.load(open(archive[:-len('.tar.bz2')] + '.json', encoding='utf-8'))
   if not made['cef_tree_clean'] or made['cef_commit'] != out(['git', 'rev-parse', 'HEAD'], SRC_CEF):
     sys.exit('the archive was not built from the commit checked out, clean: build and package again')
   repo = RECIPE['fork_repo']
@@ -273,7 +273,7 @@ def publish(tag):
 
 def patch_names():
   scope = {}
-  exec(open(os.path.join(SRC_CEF, 'patch', 'patch.cfg')).read(), scope)
+  exec(open(os.path.join(SRC_CEF, 'patch', 'patch.cfg'), encoding='utf-8').read(), scope)
   # A patch with a path is for another repository than Chromium's own.
   return [p['name'] for p in scope['patches'] if 'path' not in p]
 
@@ -285,7 +285,7 @@ def patch_path(name):
 def patch_files(name):
   if not os.path.exists(patch_path(name)):
     return []
-  return [l.split()[2] for l in open(patch_path(name)) if l.startswith('diff --git ')]
+  return [l.split()[2] for l in open(patch_path(name), encoding='utf-8') if l.startswith('diff --git ')]
 
 
 def patched_base(files, upto, scratch):
@@ -377,7 +377,7 @@ def port(branch):
   base_old = git('rev-parse', 'FETCH_HEAD').stdout.split()[0]
   git('fetch', '-q', upstream, branch)
   commits = git('rev-list', '--reverse', '%s..HEAD' % base_old).stdout.split()
-  entries = our_patch_entries(open(os.path.join(CEF, 'patch', 'patch.cfg')).read())
+  entries = our_patch_entries(open(os.path.join(CEF, 'patch', 'patch.cfg'), encoding='utf-8').read())
   git('checkout', '-q', '-b', 'navi-' + branch, 'FETCH_HEAD')
   cfg = os.path.join(CEF, 'patch', 'patch.cfg')
   for commit in commits:
@@ -392,23 +392,23 @@ def port(branch):
     # CEF's file, then every entry of ours that this commit and those before it brought.
     git('checkout', '--ours', 'patch/patch.cfg')
     theirs = git('show', '%s:patch/patch.cfg' % commit).stdout
-    text = open(cfg).read().rstrip()
+    text = open(cfg, encoding='utf-8').read().rstrip()
     assert text.endswith(']')
     text = text[:-1].rstrip()
     for entry in entries:
       name = entry.split("'name': '")[1].split("'")[0]
       if "'name': '%s'" % name in theirs and "'name': '%s'" % name not in text:
         text = text.rstrip(',') + ',\n' + entry.rstrip(',')
-    open(cfg, 'w').write(text + '\n]\n')
+    open(cfg, 'w', encoding='utf-8').write(text + '\n]\n')
     git('add', 'patch/patch.cfg')
     git('-c', 'core.editor=true', 'cherry-pick', '--continue')
     print('carried over: %s (patch.cfg: CEF\'s, with our entries after)' % title)
   recipe_path = os.path.join(HERE, 'recipe.json')
-  recipe = json.load(open(recipe_path))
+  recipe = json.load(open(recipe_path, encoding='utf-8'))
   recipe['cef_branch'] = branch
   recipe['fork_branch'] = 'navi-' + branch
-  json.dump(recipe, open(recipe_path, 'w'), indent=2)
-  open(recipe_path, 'a').write('\n')
+  json.dump(recipe, open(recipe_path, 'w', encoding='utf-8'), indent=2)
+  open(recipe_path, 'a', encoding='utf-8').write('\n')
   print('\nOn navi-%s. recipe.json names the branch, not committed: set "cef_version" in it to '
         'the CEF version of this branch, then commit. Next: a checkout of its Chromium, and our '
         'patches fitted to it.' % branch)
