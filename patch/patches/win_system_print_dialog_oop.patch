@@ -1,0 +1,114 @@
+diff --git chrome/browser/printing/print_view_manager_base.cc chrome/browser/printing/print_view_manager_base.cc
+index 87a3d41..620045f 100644
+--- chrome/browser/printing/print_view_manager_base.cc
++++ chrome/browser/printing/print_view_manager_base.cc
+@@ -575,7 +575,13 @@ void PrintViewManagerBase::GetDefaultPrintSettings(
+ #endif
+       !query_with_ui_client_id().has_value()) {
+     // Script initiated print, this is first signal of start of printing.
+-    RegisterSystemPrintClient();
++    if (!RegisterSystemPrintClient()) {
++      // The system print dialog of another page is displayed. The queries
++      // can't be made without a client, so treat this as a cancel.
++      GetDefaultPrintSettingsReply(std::move(callback), nullptr);
++      return;
++    }
++    query_with_ui_rfh_id_ = render_frame_host.GetGlobalId();
+   }
+ #endif
+ 
+@@ -663,6 +669,14 @@ void PrintViewManagerBase::PrintingFailed(int32_t cookie,
+ 
+   PrintManager::PrintingFailed(cookie, reason);
+ 
++#if BUILDFLAG(ENABLE_OOP_PRINTING)
++  if (ShouldPrintJobOop()) {
++    // The renderer can give up between the default settings and the dialog,
++    // such as when there is no page to print.
++    UnregisterSystemPrintClient();
++  }
++#endif
++
+   // `PrintingFailed()` can occur because asynchronous compositing results
+   // don't complete until after a print job has already failed and been
+   // destroyed.  In such cases the error notification to the user will
+@@ -1033,6 +1047,16 @@ void PrintViewManagerBase::SetPrintingRFH(content::RenderFrameHost* rfh) {
+ 
+ bool PrintViewManagerBase::StartPrintCommon(content::RenderFrameHost* rfh,
+                                             bool print_selection_only) {
++#if BUILDFLAG(ENABLE_OOP_PRINTING)
++  // Ignore a request repeated before the user has answered the system print
++  // dialog, which can take long to be displayed. Starting over would release
++  // the client that the pending print still needs, and display the dialog a
++  // second time once the first is closed.
++  if (ShouldPrintJobOop() && IsSystemPrintPending()) {
++    return false;
++  }
++#endif
++
+   // Remember the ID for `rfh`, to enable checking that the `RenderFrameHost`
+   // is still valid after a possible inner message loop runs in
+   // `DisconnectFromCurrentPrintJob()`.
+@@ -1060,6 +1084,7 @@ bool PrintViewManagerBase::StartPrintCommon(content::RenderFrameHost* rfh,
+     if (!RegisterSystemPrintClient()) {
+       return false;
+     }
++    query_with_ui_rfh_id_ = rfh_id;
+   }
+ #endif
+ 
+@@ -1097,6 +1122,16 @@ void PrintViewManagerBase::UnregisterSystemPrintClient() {
+   PrintBackendServiceManager::GetInstance().UnregisterClient(
+       query_with_ui_client_id().value());
+   query_with_ui_client_id_.reset();
++  query_with_ui_rfh_id_ = content::GlobalRenderFrameHostId();
++}
++
++bool PrintViewManagerBase::IsSystemPrintPending() const {
++  if (!query_with_ui_client_id().has_value()) {
++    return false;
++  }
++  // The registration can outlive a frame that went away before it answered.
++  auto* rfh = content::RenderFrameHost::FromID(query_with_ui_rfh_id_);
++  return rfh && rfh->IsRenderFrameLive();
+ }
+ #endif  // BUILDFLAG(ENABLE_OOP_PRINTING)
+ 
+diff --git chrome/browser/printing/print_view_manager_base.h chrome/browser/printing/print_view_manager_base.h
+index f124be0..bfdf10b 100644
+--- chrome/browser/printing/print_view_manager_base.h
++++ chrome/browser/printing/print_view_manager_base.h
+@@ -178,6 +178,10 @@ class PrintViewManagerBase : public PrintManager, public PrintJob::Observer {
+   // current registration.
+   void UnregisterSystemPrintClient();
+ 
++  // Whether the settings of a print from this manager are still being asked
++  // for: the default ones, or those from the user in the system print dialog.
++  bool IsSystemPrintPending() const;
++
+   const std::optional<PrintBackendServiceManager::ClientId>&
+   query_with_ui_client_id() const {
+     return query_with_ui_client_id_;
+@@ -392,6 +396,9 @@ class PrintViewManagerBase : public PrintManager, public PrintJob::Observer {
+ #if BUILDFLAG(ENABLE_OOP_PRINTING)
+   // Client ID with the print backend service manager for system print dialog.
+   std::optional<PrintBackendServiceManager::ClientId> query_with_ui_client_id_;
++
++  // The frame `query_with_ui_client_id_` was registered to print.
++  content::GlobalRenderFrameHostId query_with_ui_rfh_id_;
+ #endif
+ 
+ #if BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS)
+diff --git printing/printing_features.cc printing/printing_features.cc
+index a1fde78..4906d07 100644
+--- printing/printing_features.cc
++++ printing/printing_features.cc
+@@ -40,7 +40,7 @@ BASE_FEATURE(kPrintWithReducedRasterization, base::FEATURE_DISABLED_BY_DEFAULT);
+ // Enables printing interactions with the operating system to be performed
+ // out-of-process.
+ BASE_FEATURE(kEnableOopPrintDrivers,
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+              base::FEATURE_ENABLED_BY_DEFAULT
+ #else
+              base::FEATURE_DISABLED_BY_DEFAULT

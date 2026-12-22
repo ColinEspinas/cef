@@ -15,7 +15,7 @@ in Navi's `docs/adr/0006-own-cef-build-for-extensions-on-macos.md`.
 
 ## What we change
 
-A few commits of CEF's own code, and four patches to Chromium, last in
+A few commits of CEF's own code, and five patches to Chromium, last in
 `patch/patch.cfg`:
 
 - `views_widget_mac_embedded_3294`: on macOS, a browser in Chrome's style
@@ -27,6 +27,9 @@ A few commits of CEF's own code, and four patches to Chromium, last in
 - `webauthn_passkeys_shown_by_embedder`: an application that lists a page's
   passkeys itself (`include/navi/cef_navi_passkeys.h`) keeps Chromium's
   popup from listing them too.
+- `win_system_print_dialog_oop`: on Windows, the system's print dialog runs
+  in a process of its own and does not hold up the browser; on every system
+  a print asked for again while the dialog is awaited is not a second one.
 
 A change goes in a patch only when CEF's own code cannot do it, one purpose
 a patch, written as it would be offered upstream.
