@@ -115,12 +115,47 @@ def revert():
   run([sys.executable, os.path.join('tools', 'patch_updater.py'), '--revert'], SRC_CEF)
 
 
+def patched_files():
+  """Every file a patch changes, in Chromium's tree or the repository the
+  patch names."""
+  scope = {}
+  exec(open(os.path.join(SRC_CEF, 'patch', 'patch.cfg')).read(), scope)
+  for p in scope['patches']:
+    root = os.path.join(SRC, p.get('path', ''))
+    for f in patch_files(p['name']):
+      yield os.path.join(root, f)
+
+
+def patched_times():
+  """What each patched file holds, and when it last changed."""
+  times = {}
+  for f in patched_files():
+    if os.path.isfile(f):
+      times[f] = (hashlib.sha256(open(f, 'rb').read()).digest(), os.stat(f).st_mtime_ns)
+  return times
+
+
+def keep_times(before):
+  """Undoing the patches and applying them again writes every file they
+  change, and the build would then make again all that reads one: about half
+  of Chromium. A file that holds what it held before gets its time back, so
+  only what a change of the patches reaches is built again."""
+  kept = 0
+  for f, (digest, mtime) in before.items():
+    if os.path.isfile(f) and hashlib.sha256(open(f, 'rb').read()).digest() == digest:
+      os.utime(f, ns=(mtime, mtime))
+      kept += 1
+  print('%d of %d patched files are as they were.' % (kept, len(before)), flush=True)
+
+
 def sync():
   """Chromium's files made to match the patches of the commit checked out in
   src/cef: each patched file is reverted, then every patch applied again."""
   need_tree()
+  before = patched_times()
   revert()
   run([sys.executable, os.path.join('tools', 'patcher.py')], SRC_CEF)
+  keep_times(before)
 
 
 def profiles():
@@ -137,9 +172,11 @@ def build():
     profiles()
   # The hook applies every patch, on top of what is there: undone first, a
   # build can run again over one before it, or after "sync".
+  before = patched_times()
   revert()
   # Applies the patches and writes the build files.
   run([sys.executable, os.path.join('tools', 'gclient_hook.py')], SRC_CEF)
+  keep_times(before)
   out_dir = os.path.join(SRC, 'out', OUT)
   if SYSTEM == 'macos':
     # A bundle keeps the files an earlier build put in it.
